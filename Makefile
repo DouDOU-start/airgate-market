@@ -1,0 +1,47 @@
+.PHONY: help install dev dev-backend dev-frontend build build-web test lint ci docker-build
+
+help:
+	@printf '%s\n' \
+		'make install       安装 Go 与前端依赖' \
+		'make dev           同时启动前后端开发服务' \
+		'make build         构建内嵌前端的单二进制' \
+		'make test          运行后端测试' \
+		'make lint          运行格式与前端类型检查' \
+		'make ci            提交前完整检查'
+
+install:
+	cd backend && go mod download
+	cd web && pnpm install
+
+dev:
+	@trap 'kill 0' INT TERM EXIT; \
+		$(MAKE) dev-backend & $(MAKE) dev-frontend & wait
+
+dev-backend:
+	cd backend && go run ./cmd/server
+
+dev-frontend:
+	cd web && pnpm dev
+
+build-web:
+	cd web && pnpm build
+	rm -rf backend/internal/web/webdist/*
+	cp -R web/dist/. backend/internal/web/webdist/
+	touch backend/internal/web/webdist/.gitkeep
+
+build: build-web
+	cd backend && go build -o market ./cmd/server
+
+test:
+	cd backend && go test ./...
+
+lint:
+	@test -z "$$(gofmt -l $$(find backend -name '*.go' -type f))" || \
+		(echo 'Go 文件需要 gofmt:'; gofmt -l $$(find backend -name '*.go' -type f); exit 1)
+	cd backend && go vet ./...
+	cd web && pnpm type-check
+
+ci: lint test build
+
+docker-build:
+	docker build -f deploy/Dockerfile -t airgate-market:local .

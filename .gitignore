@@ -1,0 +1,13 @@
+.DS_Store
+.env
+.env.local
+backend/config.yaml
+backend/market
+backend/internal/web/webdist/*
+!backend/internal/web/webdist/.gitkeep
+web/node_modules/
+web/dist/
+web/*.tsbuildinfo
+web/vite.config.js
+web/vite.config.d.ts
+coverage/
