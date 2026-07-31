@@ -51,13 +51,10 @@ docker compose --env-file .env up -d --build
 需要 PostgreSQL 17 和正在运行的 AirGate Core：
 
 ```bash
-export DATABASE_URL='postgres://airgate_market:password@localhost:5432/airgate_market?sslmode=disable'
-export CORE_URL='http://localhost:9517'
-export OAUTH_CLIENT_ID='ac_...'
-export OAUTH_CLIENT_SECRET='acs_...'
-export OAUTH_REDIRECT_URL='http://localhost:9520/api/v1/auth/callback'
-export ENCRYPTION_KEY="$(openssl rand -hex 32)"
-export ALLOWED_ORIGIN='http://localhost:5174'
+cp backend/config.yaml.example backend/config.yaml
+# 编辑 backend/config.yaml，填写数据库、OAuth 凭证和 encryption_key。
+# 源码开发的 OAuth 回调地址使用 http://localhost:5174/api/v1/auth/callback。
+# core.url 填 Core API（默认 9517），core.authorize_url 填 Core 网页（默认 3000）。
 
 make install
 make dev
@@ -71,6 +68,7 @@ make dev
 
 - Core OAuth 单点登录
 - 平台余额展示
+- 从余额区域跳转到 AirGate Core 充值页面
 - 商品和实时库存浏览
 - 平台余额购买
 - 自动发货
@@ -78,25 +76,34 @@ make dev
 
 ### 管理端
 
-- 商品创建、编辑和上下架
+- 商品创建、编辑、封面图片上传和上下架
+- 管理员查看、筛选、复制和维护加密库存明细，可删除可售库存或手工标记出货
 - 按行批量导入库存
 - 库存实时统计
 - 最近订单查询
 
 Market 管理员身份直接继承 Core 用户的 `admin` 角色。
 
-## 关键环境变量
+## 配置
+
+配置优先级为：环境变量 > `backend/config.yaml` > 默认值。源码开发默认读取
+`backend/config.yaml`；该文件已被 Git 忽略，不得提交真实密钥。Docker Compose
+继续使用环境变量，无需挂载 YAML。
+
+可通过 `CONFIG_PATH` 指定其他配置文件路径。对应环境变量如下：
 
 | 变量 | 说明 |
 |---|---|
 | `DATABASE_URL` | Market 独立 PostgreSQL 连接串 |
 | `CORE_URL` | AirGate Core 服务端地址 |
+| `CORE_AUTHORIZE_URL` | 浏览器打开的 Core OAuth 页面地址，必须与用户登录 Core 网页的 Origin 一致；省略时使用 `CORE_URL` |
 | `OAUTH_CLIENT_ID` | Core 创建的 OAuth client_id |
 | `OAUTH_CLIENT_SECRET` | Core 创建的 OAuth client_secret |
 | `OAUTH_REDIRECT_URL` | 必须与 Core 白名单精确一致 |
 | `ENCRYPTION_KEY` | 64 位 hex，对应 32 字节 AES 密钥 |
 | `SESSION_COOKIE_SECURE` | HTTPS 生产环境设为 `true` |
 | `ALLOWED_ORIGIN` | 浏览器允许的商城来源地址 |
+| `PRODUCT_IMAGE_DIR` | 商品封面图片持久化目录，默认 `data/product-images` |
 
 ## 自检
 
@@ -104,4 +111,3 @@ Market 管理员身份直接继承 Core 用户的 `admin` 角色。
 make ci
 make docker-build
 ```
-

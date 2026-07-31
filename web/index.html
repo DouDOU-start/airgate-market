@@ -1,10 +1,24 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0b1220" />
+    <style>
+      html, body, #root { min-height: 100%; margin: 0; }
+      html[data-theme="dark"], html[data-theme="dark"] body { background: #15151a; }
+      html[data-theme="light"], html[data-theme="light"] body { background: #e2e3e9; }
+    </style>
+    <script>
+      try {
+        const theme = localStorage.getItem('ag-theme') === 'light' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    </script>
+    <meta name="theme-color" content="#15151a" />
     <meta name="description" content="AirGate 资源商城" />
+    <link rel="icon" type="image/svg+xml" href="/src/assets/logo.svg" />
     <title>AirGate Market</title>
   </head>
   <body>
@@ -12,4 +26,3 @@
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

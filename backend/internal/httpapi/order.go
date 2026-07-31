@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/DouDOU-start/airgate-market/internal/coreclient"
 	"github.com/DouDOU-start/airgate-market/internal/money"
 	"github.com/DouDOU-start/airgate-market/internal/store"
 )
@@ -40,7 +42,15 @@ func (s *Server) createOrder(c *gin.Context) {
 	transaction, err := s.core.Debit(c.Request.Context(), current.AccessToken, order.OrderNo,
 		money.Format(order.AmountUnits), fmt.Sprintf("购买 %s × %d", order.ProductName, order.Quantity))
 	if err != nil {
-		_ = s.store.CancelReservation(c.Request.Context(), order.ID, err.Error())
+		var cleanupErr error
+		if shouldDiscardReservation(err) {
+			cleanupErr = s.store.DiscardReservation(c.Request.Context(), order.ID)
+		} else {
+			cleanupErr = s.store.CancelReservation(c.Request.Context(), order.ID, err.Error())
+		}
+		if cleanupErr != nil {
+			slog.Error("failed_order_cleanup_failed", "order_no", order.OrderNo, "error", cleanupErr)
+		}
 		mapError(c, err)
 		return
 	}
@@ -55,6 +65,12 @@ func (s *Server) createOrder(c *gin.Context) {
 	}
 	fillOrderMoney(&order)
 	c.JSON(http.StatusCreated, order)
+}
+
+// shouldDiscardReservation 判断 Core 是否已明确拒绝扣款，此时不会发生资金变动。
+func shouldDiscardReservation(err error) bool {
+	var coreErr *coreclient.Error
+	return errors.As(err, &coreErr) && coreErr.Status >= 400 && coreErr.Status < 500
 }
 
 func (s *Server) compensateOrder(c *gin.Context, current sessionContext, order store.Order, debitID string, cause error) {

@@ -3,6 +3,8 @@
 .env.local
 backend/config.yaml
 backend/market
+backend/tmp/
+backend/data/
 backend/internal/web/webdist/*
 !backend/internal/web/webdist/.gitkeep
 web/node_modules/

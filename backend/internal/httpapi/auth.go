@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -122,6 +123,26 @@ func (s *Server) wallet(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, wallet)
+}
+
+func (s *Server) walletHistory(c *gin.Context) {
+	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if err != nil || page <= 0 {
+		writeError(c, http.StatusBadRequest, "invalid_pagination", "余额明细分页参数不正确")
+		return
+	}
+	pageSize, err := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	if err != nil || pageSize <= 0 || pageSize > 100 {
+		writeError(c, http.StatusBadRequest, "invalid_pagination", "余额明细分页参数不正确")
+		return
+	}
+	current := mustSession(c)
+	result, err := s.core.WalletHistory(c.Request.Context(), current.AccessToken, page, pageSize)
+	if err != nil {
+		mapError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 func (s *Server) logout(c *gin.Context) {

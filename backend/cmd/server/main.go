@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/DouDOU-start/airgate-market/internal/config"
 	"github.com/DouDOU-start/airgate-market/internal/coreclient"
 	"github.com/DouDOU-start/airgate-market/internal/cryptox"
@@ -23,6 +25,7 @@ func main() {
 		slog.Error("config_load_failed", "error", err)
 		os.Exit(1)
 	}
+	gin.SetMode(cfg.Mode)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -41,7 +44,7 @@ func main() {
 		slog.Error("cipher_init_failed", "error", err)
 		os.Exit(1)
 	}
-	core := coreclient.New(cfg.CoreURL, cfg.OAuthClientID, cfg.OAuthClientSecret, cfg.OAuthRedirectURL)
+	core := coreclient.New(cfg.CoreURL, cfg.CoreAuthorizeURL, cfg.OAuthClientID, cfg.OAuthClientSecret, cfg.OAuthRedirectURL)
 	api, err := httpapi.New(cfg, dataStore, cipher, core)
 	if err != nil {
 		slog.Error("http_server_init_failed", "error", err)
@@ -58,7 +61,7 @@ func main() {
 	}
 	go api.CleanupLoop(ctx)
 	go func() {
-		slog.Info("market_started", "address", cfg.Address, "core_url", cfg.CoreURL)
+		slog.Info("market_started", "address", cfg.Address, "core_url", cfg.CoreURL, "core_authorize_url", cfg.CoreAuthorizeURL)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("http_server_failed", "error", err)
 			stop()

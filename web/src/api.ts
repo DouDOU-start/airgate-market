@@ -1,4 +1,4 @@
-import type { Delivery, Order, Product, User } from './types';
+import type { AdminInventoryPage, AdminOrderPage, BalanceLogPage, Category, Delivery, InventoryFilter, Order, PaymentMethods, PaymentOrder, PaymentOrderPage, Product, SiteSettings, User } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -12,11 +12,12 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData;
   const response = await fetch(path, {
     credentials: 'include',
     ...init,
     headers: {
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...init?.headers,
     },
   });
@@ -36,9 +37,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  siteSettings: () => request<SiteSettings>('/api/v1/site-settings'),
+  categories: () => request<Category[]>('/api/v1/categories'),
   products: () => request<Product[]>('/api/v1/products'),
   me: () => request<User>('/api/v1/auth/me'),
   logout: () => request<void>('/api/v1/auth/logout', { method: 'POST' }),
+  walletHistory: (page = 1, pageSize = 20) => {
+    const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    return request<BalanceLogPage>(`/api/v1/wallet/history?${query}`);
+  },
+  paymentMethods: () => request<PaymentMethods>('/api/v1/payment/methods'),
+  createPaymentOrder: (amount: number, method: string) =>
+    request<PaymentOrder>('/api/v1/payment/orders', {
+      method: 'POST',
+      body: JSON.stringify({ amount, method, subject: '账户充值' }),
+    }),
+  paymentOrder: (outTradeNo: string) =>
+    request<PaymentOrder>(`/api/v1/payment/orders/${encodeURIComponent(outTradeNo)}`),
+  paymentOrders: (page = 1, pageSize = 20) => {
+    const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+    return request<PaymentOrderPage>(`/api/v1/payment/orders?${query}`);
+  },
   orders: () => request<Order[]>('/api/v1/orders'),
   createOrder: (productId: number, quantity: number) =>
     request<Order>('/api/v1/orders', {
@@ -47,6 +66,28 @@ export const api = {
     }),
   delivery: (orderId: number) => request<Delivery>(`/api/v1/orders/${orderId}/delivery`),
   adminProducts: () => request<Product[]>('/api/v1/admin/products'),
+  adminCategories: () => request<Category[]>('/api/v1/admin/categories'),
+  createCategory: (data: CategoryForm) =>
+    request<Category>('/api/v1/admin/categories', { method: 'POST', body: JSON.stringify(data) }),
+  updateCategory: (id: number, data: CategoryForm) =>
+    request<Category>(`/api/v1/admin/categories/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteCategory: (id: number) => request<void>(`/api/v1/admin/categories/${id}`, { method: 'DELETE' }),
+  uploadProductImage: (file: File) => {
+    const form = new FormData();
+    form.append('image', file);
+    return request<{ image_url: string }>('/api/v1/admin/product-images', {
+      method: 'POST',
+      body: form,
+    });
+  },
+  deleteProductImage: (imageURL: string) => {
+    const prefix = '/api/v1/product-images/';
+    if (!imageURL.startsWith(prefix)) return Promise.resolve();
+    const filename = imageURL.slice(prefix.length);
+    return request<void>(`/api/v1/admin/product-images/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
+    });
+  },
   createProduct: (data: ProductForm) =>
     request<Product>('/api/v1/admin/products', { method: 'POST', body: JSON.stringify(data) }),
   updateProduct: (id: number, data: ProductForm) =>
@@ -61,15 +102,37 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ items }),
     }),
-  adminOrders: () => request<Order[]>('/api/v1/admin/orders'),
+  adminInventory: (id: number, status: InventoryFilter, limit: number, offset: number) => {
+    const query = new URLSearchParams({ status, limit: String(limit), offset: String(offset) });
+    return request<AdminInventoryPage>(`/api/v1/admin/products/${id}/inventory?${query}`);
+  },
+  deleteInventory: (productId: number, itemId: number) =>
+    request<void>(`/api/v1/admin/products/${productId}/inventory/${itemId}`, { method: 'DELETE' }),
+  writeOffInventory: (productId: number, itemId: number) =>
+    request<void>(`/api/v1/admin/products/${productId}/inventory/${itemId}/write-off`, { method: 'POST' }),
+  restoreInventory: (productId: number, itemId: number) =>
+    request<void>(`/api/v1/admin/products/${productId}/inventory/${itemId}/restore`, { method: 'POST' }),
+  adminOrders: (limit: number, offset: number) => {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    return request<AdminOrderPage>(`/api/v1/admin/orders?${query}`);
+  },
+  updateSiteSettings: (data: SiteSettings) =>
+    request<SiteSettings>('/api/v1/admin/site-settings', { method: 'PUT', body: JSON.stringify(data) }),
 };
 
 export interface ProductForm {
   slug: string;
   name: string;
+  category_id: number | null;
   description: string;
+  image_url: string;
   price: string;
   enabled: boolean;
   sort_order: number;
 }
 
+export interface CategoryForm {
+  name: string;
+  enabled: boolean;
+  sort_order: number;
+}

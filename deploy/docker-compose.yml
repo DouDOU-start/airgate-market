@@ -26,12 +26,16 @@ services:
       PORT: "9520"
       DATABASE_URL: postgres://airgate_market:${MARKET_DB_PASSWORD}@market-db:5432/airgate_market?sslmode=disable
       CORE_URL: ${CORE_URL:?CORE_URL is required}
+      CORE_AUTHORIZE_URL: ${CORE_AUTHORIZE_URL:-}
       OAUTH_CLIENT_ID: ${OAUTH_CLIENT_ID:?OAUTH_CLIENT_ID is required}
       OAUTH_CLIENT_SECRET: ${OAUTH_CLIENT_SECRET:?OAUTH_CLIENT_SECRET is required}
       OAUTH_REDIRECT_URL: ${OAUTH_REDIRECT_URL:?OAUTH_REDIRECT_URL is required}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
       ALLOWED_ORIGIN: ${ALLOWED_ORIGIN:-http://localhost:9520}
+      PRODUCT_IMAGE_DIR: /var/lib/airgate-market/product-images
+    volumes:
+      - market-image-data:/var/lib/airgate-market/product-images
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -40,4 +44,4 @@ services:
 
 volumes:
   market-db-data:
-
+  market-image-data:

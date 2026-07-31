@@ -1,5 +1,10 @@
 .PHONY: help install dev dev-backend dev-frontend build build-web test lint ci docker-build
 
+# 子 make 均在本目录运行，关闭 Entering/Leaving directory 提示。
+MAKEFLAGS += --no-print-directory
+
+GO := GOTOOLCHAIN=local go
+
 help:
 	@printf '%s\n' \
 		'make install       安装 Go 与前端依赖' \
@@ -14,14 +19,31 @@ install:
 	cd web && pnpm install
 
 dev:
-	@trap 'kill 0' INT TERM EXIT; \
-		$(MAKE) dev-backend & $(MAKE) dev-frontend & wait
+	@echo "启动 Market 开发环境..."
+	@cleanup() { \
+		pids="$$(jobs -p)"; \
+		if [ -n "$$pids" ]; then \
+			echo "停止 Market 开发子进程..."; \
+			kill $$pids 2>/dev/null || true; \
+		fi; \
+		wait 2>/dev/null || true; \
+	}; \
+	trap cleanup INT TERM EXIT; \
+	$(MAKE) dev-backend & \
+	$(MAKE) dev-frontend
 
 dev-backend:
-	cd backend && go run ./cmd/server
+	@cd backend && \
+	if command -v air > /dev/null 2>&1; then \
+		air; \
+	else \
+		echo "未安装 air，使用普通模式启动（无热重载）"; \
+		echo "安装 air: go install github.com/air-verse/air@latest"; \
+		$(GO) run ./cmd/server; \
+	fi
 
 dev-frontend:
-	cd web && pnpm dev
+	@cd web && pnpm dev
 
 build-web:
 	cd web && pnpm build

@@ -164,6 +164,32 @@ func (s *Store) MarkDelivered(ctx context.Context, orderID int64, debitID string
 	return s.GetOrderByID(ctx, orderID)
 }
 
+// DiscardReservation 释放被 Core 明确拒绝扣款的库存，并删除未发生资金变动的临时订单。
+func (s *Store) DiscardReservation(ctx context.Context, orderID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE market_inventory_items
+		SET status = 'available', order_id = NULL, reserved_until = NULL, updated_at = NOW()
+		WHERE order_id = $1 AND status = 'reserved'`, orderID); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `
+		DELETE FROM market_orders
+		WHERE id = $1 AND status = 'reserved' AND core_debit_id = ''`, orderID)
+	if err != nil {
+		return err
+	}
+	affected, _ := result.RowsAffected()
+	if affected == 0 {
+		return ErrInvalidState
+	}
+	return tx.Commit()
+}
+
 // CancelReservation 释放未扣款或扣款失败订单占用的库存。
 func (s *Store) CancelReservation(ctx context.Context, orderID int64, reason string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -232,20 +258,15 @@ func (s *Store) GetUserOrder(ctx context.Context, userSub string, id int64) (Ord
 	return item, err
 }
 
-// ListOrders 查询用户订单；管理员可传空 userSub 查询全部。
+// ListOrders 查询用户最近的有效订单，不返回未发生资金变动的已取消记录。
 func (s *Store) ListOrders(ctx context.Context, userSub string, limit int) ([]Order, error) {
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	query := `SELECT ` + orderColumns + ` FROM market_orders`
-	args := []any{}
-	if userSub != "" {
-		query += ` WHERE user_sub = $1`
-		args = append(args, userSub)
-	}
-	query += ` ORDER BY id DESC LIMIT $` + fmt.Sprint(len(args)+1)
-	args = append(args, limit)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+orderColumns+` FROM market_orders
+		WHERE user_sub = $1 AND status <> 'cancelled'
+		ORDER BY id DESC LIMIT $2`, userSub, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -259,6 +280,44 @@ func (s *Store) ListOrders(ctx context.Context, userSub string, limit int) ([]Or
 		items = append(items, item)
 	}
 	return items, rows.Err()
+}
+
+// ListOrdersPage 分页查询订单，并返回符合条件的订单总数。
+func (s *Store) ListOrdersPage(ctx context.Context, userSub string, limit, offset int) ([]Order, int, error) {
+	if limit < 1 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	query := `SELECT ` + orderColumns + ` FROM market_orders`
+	args := []any{}
+	countQuery := `SELECT COUNT(*) FROM market_orders`
+	if userSub != "" {
+		query += ` WHERE user_sub = $1`
+		countQuery += ` WHERE user_sub = $1`
+		args = append(args, userSub)
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	query += ` ORDER BY id DESC LIMIT $` + fmt.Sprint(len(args)+1) + ` OFFSET $` + fmt.Sprint(len(args)+2)
+	args = append(args, limit, offset)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := make([]Order, 0)
+	for rows.Next() {
+		var item Order
+		if err := rows.Scan(orderScanDest(&item)...); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, item)
+	}
+	return items, total, rows.Err()
 }
 
 // DeliveryCiphertexts 返回已交付订单的库存密文。

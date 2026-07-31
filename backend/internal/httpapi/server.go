@@ -58,7 +58,10 @@ func (s *Server) registerRoutes() {
 	})
 
 	api := r.Group("/api/v1")
+	api.GET("/site-settings", s.getSiteSettings)
+	api.GET("/categories", s.listCategories)
 	api.GET("/products", s.listProducts)
+	api.GET("/product-images/:filename", s.getProductImage)
 	api.GET("/auth/login", s.oauthLogin)
 	api.GET("/auth/callback", s.oauthCallback)
 
@@ -68,6 +71,11 @@ func (s *Server) registerRoutes() {
 		account.GET("/auth/me", s.me)
 		account.POST("/auth/logout", s.logout)
 		account.GET("/wallet", s.wallet)
+		account.GET("/wallet/history", s.walletHistory)
+		account.GET("/payment/methods", s.paymentMethods)
+		account.POST("/payment/orders", s.createPaymentOrder)
+		account.GET("/payment/orders", s.listPaymentOrders)
+		account.GET("/payment/orders/:out_trade_no", s.getPaymentOrder)
 		account.POST("/orders", s.createOrder)
 		account.GET("/orders", s.listMyOrders)
 		account.GET("/orders/:id/delivery", s.getDelivery)
@@ -76,11 +84,22 @@ func (s *Server) registerRoutes() {
 	admin := api.Group("/admin")
 	admin.Use(s.requireSession(), s.requireAdmin())
 	{
+		admin.PUT("/site-settings", s.updateSiteSettings)
+		admin.GET("/categories", s.listAdminCategories)
+		admin.POST("/categories", s.createCategory)
+		admin.PUT("/categories/:id", s.updateCategory)
+		admin.DELETE("/categories/:id", s.deleteCategory)
 		admin.GET("/products", s.listAdminProducts)
 		admin.POST("/products", s.createProduct)
 		admin.PUT("/products/:id", s.updateProduct)
 		admin.DELETE("/products/:id", s.disableProduct)
+		admin.POST("/product-images", s.uploadProductImage)
+		admin.DELETE("/product-images/:filename", s.deleteProductImage)
+		admin.GET("/products/:id/inventory", s.listInventory)
 		admin.POST("/products/:id/inventory", s.addInventory)
+		admin.DELETE("/products/:id/inventory/:item_id", s.deleteInventory)
+		admin.POST("/products/:id/inventory/:item_id/write-off", s.writeOffInventory)
+		admin.POST("/products/:id/inventory/:item_id/restore", s.restoreInventory)
 		admin.GET("/orders", s.listAdminOrders)
 	}
 }
@@ -210,6 +229,10 @@ func mapError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(c, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, store.ErrAlreadyExists):
+		writeError(c, http.StatusConflict, "already_exists", err.Error())
+	case errors.Is(err, store.ErrInvalidCategory):
+		writeError(c, http.StatusBadRequest, "invalid_category", err.Error())
 	case errors.Is(err, store.ErrInsufficientStock):
 		writeError(c, http.StatusConflict, "insufficient_stock", err.Error())
 	case errors.Is(err, store.ErrInvalidState):
