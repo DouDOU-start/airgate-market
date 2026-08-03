@@ -95,7 +95,12 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(data),
     }),
-  disableProduct: (id: number) =>
+  setProductEnabled: (id: number, enabled: boolean) =>
+    request<Product>(`/api/v1/admin/products/${id}/enabled`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled }),
+    }),
+  deleteProduct: (id: number) =>
     request<void>(`/api/v1/admin/products/${id}`, { method: 'DELETE' }),
   importInventory: (id: number, items: string[]) =>
     request<{ imported: number }>(`/api/v1/admin/products/${id}/inventory`, {

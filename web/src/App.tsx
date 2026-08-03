@@ -527,6 +527,7 @@ function RechargeDialog({ user, notices, notify, onClose, onPaid }: { user: User
 
   const methodLabel = methods.find((method) => method.key === order?.method)?.label || order?.method || '';
   const countdown = `${String(Math.floor(remainingSeconds / 60)).padStart(2, '0')}:${String(remainingSeconds % 60).padStart(2, '0')}`;
+  const rechargeNotices = notices.filter((notice) => notice.trim() !== '');
 
   return (
     <div className="modal-backdrop recharge-backdrop">
@@ -546,10 +547,12 @@ function RechargeDialog({ user, notices, notify, onClose, onPaid }: { user: User
               <strong>{user.balance}</strong>
             </div>
 
-            <div className="recharge-notices">
-              <div className="recharge-notices-heading"><ShieldCheck size={15} /><strong>{t('recharge.notice_title')}</strong></div>
-              <ol><li>{t('recharge.rate_notice')}</li>{notices.filter((notice) => notice.trim() !== '').map((notice, index) => <li key={`${index}-${notice}`}>{notice}</li>)}</ol>
-            </div>
+            {rechargeNotices.length > 0 ? (
+              <div className="recharge-notices">
+                <ShieldCheck size={15} />
+                <div>{rechargeNotices.map((notice, index) => <p key={`${index}-${notice}`}>{notice}</p>)}</div>
+              </div>
+            ) : null}
 
             <div className="recharge-field">
               <span className="recharge-label">{t('recharge.amount')}</span>
@@ -688,7 +691,7 @@ function Market({ products, categories, busy, user, onPurchase }: { products: Pr
               <div className="product-topline"><span className="product-category">{product.category || t('market.uncategorized')}</span><span className={product.stock ? 'stock in' : 'stock out'}>{product.stock ? t('market.stock', { count: product.stock }) : t('market.out_of_stock')}</span></div>
               <div className="product-copy"><h2>{product.name}</h2><p>{product.description || t('market.description_fallback')}</p></div>
               <div className="product-bottom">
-                <div className="price"><small>{t('market.price_label')}</small><div className="price-value"><strong>{formatDisplayPrice(product.price)}</strong><span>{t('market.balance_unit')}</span></div></div>
+                <div className="price"><small>{t('market.price_label')}</small><strong>{formatDisplayPrice(product.price)}</strong></div>
               </div>
             </article>
           ))}
@@ -717,7 +720,7 @@ function ProductDetailDialog({ product, busy, user, onClose, onPurchase }: { pro
     <div className="modal-backdrop product-detail-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div aria-labelledby="product-detail-title" aria-modal="true" className="modal product-detail-modal" role="dialog">
         <div className="modal-heading product-detail-heading">
-          <div className="modal-title-group"><span className="modal-icon"><Package size={18} /></span><div><h2 id="product-detail-title">{product.name}</h2><p>{product.category || t('market.uncategorized')}</p></div></div>
+          <div className="modal-title-group"><span className="modal-icon"><Package size={18} /></span><div><h2 id="product-detail-title">{product.name}</h2></div></div>
           <button aria-label={t('common.close')} className="modal-close" disabled={busy} title={t('common.close')} type="button" onClick={onClose}><X size={17} /></button>
         </div>
 
@@ -739,7 +742,6 @@ function ProductDetailDialog({ product, busy, user, onClose, onPurchase }: { pro
         </div>
 
         <div className="product-detail-footer">
-          <div className="checkout-trust"><ShieldCheck size={15} /><span>{t('market.checkout_notice')}</span></div>
           <div className="product-detail-actions"><button className="secondary-button" disabled={busy} type="button" onClick={onClose}>{t('common.close')}</button><button className="primary-button" disabled={busy || product.stock === 0} type="button" onClick={confirmPurchase}>{!user ? t('common.login') : busy ? t('market.purchasing') : t('market.confirm_payment')}</button></div>
         </div>
       </div>
@@ -1039,7 +1041,6 @@ function SystemSettings({ settings, onSaved, notify }: { settings: SiteSettings;
 
           <div className="settings-subsection">
             <div className="settings-subsection-heading"><div><strong>{t('settings.recharge_title')}</strong><small>{t('settings.recharge_hint')}</small></div><span>{t('settings.notice_limit', { count: form.recharge_notices.length })}</span></div>
-            <div className="settings-recharge-rate"><CircleDollarSign size={16} /><span>{t('settings.recharge_rate_fixed')}</span></div>
             <div className="settings-notice-editor">
               {form.recharge_notices.length === 0 ? <div className="settings-notice-empty">{t('settings.recharge_notice_empty')}</div> : null}
               {form.recharge_notices.map((notice, index) => (
@@ -1202,6 +1203,7 @@ function Admin({ onChanged, section, notify }: { onChanged: () => Promise<void>;
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState('');
   const [saving, setSaving] = useState(false);
+  const [productToggling, setProductToggling] = useState<number | null>(null);
   const [confirmation, setConfirmation] = useState<ConfirmationRequest | null>(null);
   const [confirming, setConfirming] = useState(false);
 
@@ -1310,23 +1312,37 @@ function Admin({ onChanged, section, notify }: { onChanged: () => Promise<void>;
     setEditorOpen(true);
   };
 
-  const disableProduct = async (product: Product) => {
+  const toggleProductEnabled = async (product: Product) => {
+    setProductToggling(product.id);
     try {
-      await api.disableProduct(product.id);
+      const updated = await api.setProductEnabled(product.id, !product.enabled);
+      setProducts((current) => current.map((item) => item.id === updated.id ? updated : item));
+      await onChanged();
+      notify(t(updated.enabled ? 'admin.publish_success' : 'admin.unpublish_success'));
+    } catch (error) {
+      notify(errorMessage(error, t), 'error');
+    } finally {
+      setProductToggling(null);
+    }
+  };
+
+  const deleteProduct = async (product: Product) => {
+    try {
+      await api.deleteProduct(product.id);
       await Promise.all([loadAdmin(), onChanged()]);
-      notify(t('admin.disable_success'));
+      notify(t('admin.delete_success'));
     } catch (error) {
       notify(errorMessage(error, t), 'error');
     }
   };
 
-  const requestDisableProduct = (product: Product) => {
+  const requestDeleteProduct = (product: Product) => {
     setConfirmation({
-      title: t('admin.disable_confirm_title'),
-      description: t('admin.confirm_disable', { name: product.name }),
-      confirmLabel: t('admin.disable'),
+      title: t('admin.delete_confirm_title'),
+      description: t('admin.confirm_delete', { name: product.name }),
+      confirmLabel: t('common.delete'),
       tone: 'danger',
-      execute: () => disableProduct(product),
+      execute: () => deleteProduct(product),
     });
   };
 
@@ -1412,7 +1428,15 @@ function Admin({ onChanged, section, notify }: { onChanged: () => Promise<void>;
                 <article className="admin-product" key={product.id}>
                   <ProductImage alt={product.name} compact src={product.image_url} />
                   <div className="admin-product-copy"><strong>{product.name}</strong><small>{product.category || t('market.uncategorized')} · {product.slug} · {product.price} · {t('admin.saleable_stock', { count: product.stock })}</small></div>
-                  <div className="admin-product-actions"><button onClick={() => edit(product)}>{t('common.edit')}</button><button onClick={() => void showInventory(product, 'all', 0)}>{t('admin.inventory_detail')}</button><button onClick={() => setInventoryProduct(product.id)}>{t('admin.import_inventory')}</button><button className="danger-link" onClick={() => requestDisableProduct(product)}>{t('admin.disable')}</button></div>
+                  <div className="admin-product-actions">
+                    <button onClick={() => edit(product)}>{t('common.edit')}</button><button onClick={() => void showInventory(product, 'all', 0)}>{t('admin.inventory_detail')}</button><button onClick={() => setInventoryProduct(product.id)}>{t('admin.import_inventory')}</button>
+                    <button className="danger-link" onClick={() => requestDeleteProduct(product)}>{t('common.delete')}</button>
+                    <label className="product-status-switch">
+                      <input aria-label={t('admin.toggle_product_status', { name: product.name })} checked={product.enabled} disabled={productToggling === product.id} role="switch" type="checkbox" onChange={() => void toggleProductEnabled(product)} />
+                      <span aria-hidden="true" className="product-status-track"><span /></span>
+                      <span>{product.enabled ? t('admin.published') : t('admin.unpublished')}</span>
+                    </label>
+                  </div>
                 </article>
               ))}
             </div>
@@ -1450,21 +1474,37 @@ function Admin({ onChanged, section, notify }: { onChanged: () => Promise<void>;
         <div className="modal-backdrop product-editor-backdrop">
           <div aria-labelledby="product-editor-title" aria-modal="true" className="modal product-editor-modal" role="dialog">
             <div className="modal-heading"><div className="modal-title-group"><span className="modal-icon"><Boxes size={18} /></span><div><h2 id="product-editor-title">{editing ? t('admin.edit_panel') : t('admin.create_panel')}</h2><p>{t('admin.editor_hint')}</p></div></div><button aria-label={t('common.close')} className="modal-close" disabled={saving} title={t('common.close')} type="button" onClick={closeEditor}><X size={17} /></button></div>
-            <form className="admin-form" onSubmit={(event) => void submit(event)}>
-              <div className="form-row"><label>{t('admin.product_name')}<input autoFocus required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>{t('admin.category')}<select value={form.category_id ?? ''} onChange={(event) => setForm({ ...form, category_id: event.target.value ? Number(event.target.value) : null })}><option value="">{t('market.uncategorized')}</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}{category.enabled ? '' : ` · ${t('categories.disabled')}`}</option>)}</select></label></div>
-              <label>{t('admin.slug')}<input placeholder={t('admin.slug_placeholder')} value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value })} /></label>
-              <div className="image-editor">
-                <label className="image-upload-control">
-                  <input accept="image/jpeg,image/png" type="file" onChange={chooseImage} />
-                  <span className="image-upload-icon"><UploadCloud size={20} /></span>
-                  <span className="image-upload-copy"><strong>{imageFile ? imageFile.name : form.image_url ? t('admin.replace_cover') : t('admin.upload_cover')}</strong><small>{t('admin.image_hint')}</small></span>
-                  <span className="image-upload-action">{t('common.choose_file')}</span>
-                </label>
-                <div className="image-preview-pane"><ProductImage alt={form.name || t('admin.image_preview')} compact src={imagePreview || form.image_url} />{imageFile || form.image_url ? <button className="image-remove" title={t('admin.remove_image')} type="button" onClick={() => { setImageFile(null); setForm({ ...form, image_url: '' }); }}><X size={14} /></button> : null}</div>
+            <form className="admin-form product-editor-form" onSubmit={(event) => void submit(event)}>
+              <div className="product-editor-body">
+                <div className="product-editor-main">
+                  <label>{t('admin.product_name')}<input autoFocus required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>
+                  <div className="form-row"><label>{t('admin.category')}<select value={form.category_id ?? ''} onChange={(event) => setForm({ ...form, category_id: event.target.value ? Number(event.target.value) : null })}><option value="">{t('market.uncategorized')}</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}{category.enabled ? '' : ` · ${t('categories.disabled')}`}</option>)}</select></label><label>{t('admin.slug')}<input placeholder={t('admin.slug_placeholder')} value={form.slug} onChange={(event) => setForm({ ...form, slug: event.target.value })} /></label></div>
+                  <label className="product-description-field">{t('admin.description')}<textarea rows={12} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
+                </div>
+
+                <aside className="product-editor-side">
+                  <div className="product-cover-editor">
+                    <span className="product-editor-label">{t('admin.cover')}</span>
+                    <div className="product-cover-preview"><ProductImage alt={form.name || t('admin.image_preview')} src={imagePreview || form.image_url} />{imageFile || form.image_url ? <button aria-label={t('admin.remove_image')} className="image-remove" title={t('admin.remove_image')} type="button" onClick={() => { setImageFile(null); setForm({ ...form, image_url: '' }); }}><X size={14} /></button> : null}</div>
+                    <label className="image-upload-control">
+                      <input accept="image/jpeg,image/png" type="file" onChange={chooseImage} />
+                      <span className="image-upload-icon"><UploadCloud size={18} /></span>
+                      <span className="image-upload-copy"><strong>{imageFile ? imageFile.name : form.image_url ? t('admin.replace_cover') : t('admin.upload_cover')}</strong><small>{t('admin.image_hint')}</small></span>
+                      <span className="image-upload-action">{t('common.choose_file')}</span>
+                    </label>
+                  </div>
+                  <div className="form-row"><label>{t('admin.price')}<input required value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} /></label><label>{t('admin.sort_order')}<input type="number" value={form.sort_order} onChange={(event) => setForm({ ...form, sort_order: Number(event.target.value) })} /></label></div>
+                  <div className="product-publish-control">
+                    <span>{t('admin.publish_status')}</span>
+                    <label className="product-status-switch product-editor-status-switch">
+                      <input aria-label={t('admin.publish_status')} checked={form.enabled} role="switch" type="checkbox" onChange={(event) => setForm({ ...form, enabled: event.target.checked })} />
+                      <span aria-hidden="true" className="product-status-track"><span /></span>
+                      <span>{form.enabled ? t('admin.published') : t('admin.unpublished')}</span>
+                    </label>
+                  </div>
+                </aside>
               </div>
-              <label>{t('admin.description')}<textarea rows={3} value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
-              <div className="form-row"><label>{t('admin.price')}<input required value={form.price} onChange={(event) => setForm({ ...form, price: event.target.value })} /></label><label>{t('admin.sort_order')}<input type="number" value={form.sort_order} onChange={(event) => setForm({ ...form, sort_order: Number(event.target.value) })} /></label></div>
-              <div className="form-footer"><label className="check"><input type="checkbox" checked={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.checked })} /><span>{t('admin.publish_now')}</span></label><div className="editor-actions"><button className="secondary-button" disabled={saving} type="button" onClick={closeEditor}>{t('common.cancel')}</button><button className="primary-button" disabled={saving} type="submit">{saving ? t('admin.saving') : editing ? t('admin.save_changes') : t('admin.create_product')}</button></div></div>
+              <div className="form-footer product-editor-footer"><div className="editor-actions"><button className="secondary-button" disabled={saving} type="button" onClick={closeEditor}>{t('common.cancel')}</button><button className="primary-button" disabled={saving} type="submit">{saving ? t('admin.saving') : editing ? t('admin.save_changes') : t('admin.create_product')}</button></div></div>
             </form>
           </div>
         </div>

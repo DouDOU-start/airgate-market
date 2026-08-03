@@ -11,7 +11,7 @@ const categorySelect = `
 	SELECT c.id, c.name, c.enabled, c.sort_order, COUNT(p.id)::int,
 	       c.created_at, c.updated_at
 	FROM market_categories c
-	LEFT JOIN market_products p ON p.category_id = c.id`
+	LEFT JOIN market_products p ON p.category_id = c.id AND p.deleted_at IS NULL`
 
 // ListCategories 查询分类及关联商品数量。
 func (s *Store) ListCategories(ctx context.Context, includeDisabled bool) ([]Category, error) {

@@ -21,8 +21,10 @@ const productSelect = `
 // ListProducts 查询商品及实时可用库存。includeDisabled 仅供管理员使用。
 func (s *Store) ListProducts(ctx context.Context, includeDisabled bool) ([]Product, error) {
 	query := productSelect
-	if !includeDisabled {
-		query += ` WHERE p.enabled = TRUE AND (p.category_id IS NULL OR c.enabled = TRUE)`
+	if includeDisabled {
+		query += ` WHERE p.deleted_at IS NULL`
+	} else {
+		query += ` WHERE p.deleted_at IS NULL AND p.enabled = TRUE AND (p.category_id IS NULL OR c.enabled = TRUE)`
 	}
 	query += ` GROUP BY p.id, c.name ORDER BY p.sort_order ASC, p.id DESC`
 	rows, err := s.db.QueryContext(ctx, query)
@@ -44,7 +46,7 @@ func (s *Store) ListProducts(ctx context.Context, includeDisabled bool) ([]Produ
 // GetProduct 查询单个商品。
 func (s *Store) GetProduct(ctx context.Context, id int64) (Product, error) {
 	row := s.db.QueryRowContext(ctx, productSelect+`
-		WHERE p.id = $1
+		WHERE p.id = $1 AND p.deleted_at IS NULL
 		GROUP BY p.id, c.name`, id)
 	item, err := scanProduct(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -80,7 +82,7 @@ func (s *Store) UpdateProduct(ctx context.Context, id int64, m ProductMutation) 
 		SET slug = $2, name = $3, category_id = $4,
 		    description = $5, image_url = $6, price_units = $7,
 		    enabled = $8, sort_order = $9, updated_at = NOW()
-		WHERE id = $1`, id, m.Slug, m.Name, m.CategoryID, m.Description, m.ImageURL, m.PriceUnits, m.Enabled, m.SortOrder)
+		WHERE id = $1 AND deleted_at IS NULL`, id, m.Slug, m.Name, m.CategoryID, m.Description, m.ImageURL, m.PriceUnits, m.Enabled, m.SortOrder)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return Product{}, fmt.Errorf("商品标识已存在: %w", ErrAlreadyExists)
@@ -97,10 +99,29 @@ func (s *Store) UpdateProduct(ctx context.Context, id int64, m ProductMutation) 
 	return s.GetProduct(ctx, id)
 }
 
-// DisableProduct 软下架商品，保留历史订单关联。
-func (s *Store) DisableProduct(ctx context.Context, id int64) error {
+// SetProductEnabled 单独更新商品上架状态，避免覆盖其他商品字段。
+func (s *Store) SetProductEnabled(ctx context.Context, id int64, enabled bool) (Product, error) {
 	result, err := s.db.ExecContext(ctx, `
-		UPDATE market_products SET enabled = FALSE, updated_at = NOW() WHERE id = $1`, id)
+		UPDATE market_products SET enabled = $2, updated_at = NOW()
+		WHERE id = $1 AND deleted_at IS NULL`, id, enabled)
+	if err != nil {
+		return Product{}, err
+	}
+	affected, _ := result.RowsAffected()
+	if affected == 0 {
+		return Product{}, ErrNotFound
+	}
+	return s.GetProduct(ctx, id)
+}
+
+// DeleteProduct 软删除商品，保留历史订单与库存关联。
+func (s *Store) DeleteProduct(ctx context.Context, id int64) error {
+	result, err := s.db.ExecContext(ctx, `
+		UPDATE market_products
+		SET enabled = FALSE,
+		    deleted_at = NOW(),
+		    updated_at = NOW()
+		WHERE id = $1 AND deleted_at IS NULL`, id)
 	if err != nil {
 		return err
 	}
@@ -111,11 +132,11 @@ func (s *Store) DisableProduct(ctx context.Context, id int64) error {
 	return nil
 }
 
-// ProductImageInUse 判断商品图片是否仍被任一商品引用。
+// ProductImageInUse 判断商品图片是否仍被任一未删除商品引用。
 func (s *Store) ProductImageInUse(ctx context.Context, imageURL string) (bool, error) {
 	var exists bool
 	err := s.db.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM market_products WHERE image_url = $1)`, imageURL,
+		`SELECT EXISTS(SELECT 1 FROM market_products WHERE image_url = $1 AND deleted_at IS NULL)`, imageURL,
 	).Scan(&exists)
 	return exists, err
 }
@@ -131,7 +152,7 @@ func (s *Store) AddInventory(ctx context.Context, productID int64, encryptedPayl
 	}
 	defer func() { _ = tx.Rollback() }()
 	var lockedID int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM market_products WHERE id = $1 FOR UPDATE`, productID).Scan(&lockedID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM market_products WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, productID).Scan(&lockedID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, ErrNotFound
 		}
@@ -158,7 +179,7 @@ func (s *Store) AddInventory(ctx context.Context, productID int64, encryptedPayl
 func (s *Store) ListInventory(ctx context.Context, productID int64, status string, limit, offset int) ([]InventoryItem, int64, InventoryCounts, error) {
 	var productExists bool
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM market_products WHERE id = $1)`, productID,
+		`SELECT EXISTS(SELECT 1 FROM market_products WHERE id = $1 AND deleted_at IS NULL)`, productID,
 	).Scan(&productExists); err != nil {
 		return nil, 0, InventoryCounts{}, err
 	}
@@ -220,31 +241,46 @@ func (s *Store) ListInventory(ctx context.Context, productID int64, status strin
 
 // DeleteAvailableInventory 删除尚未被订单占用的可售库存。
 func (s *Store) DeleteAvailableInventory(ctx context.Context, productID, itemID int64) error {
-	result, err := s.db.ExecContext(ctx, `
+	return s.mutateActiveProductInventory(ctx, productID, itemID, `
 		DELETE FROM market_inventory_items
-		WHERE id = $1 AND product_id = $2 AND status = 'available'`, itemID, productID)
-	return s.inventoryMutationResult(ctx, result, err, productID, itemID)
+		WHERE id = $1 AND product_id = $2 AND status = 'available'`)
 }
 
 // MarkInventorySold 将可售库存标记为手工出货，不关联商城订单。
 func (s *Store) MarkInventorySold(ctx context.Context, productID, itemID int64) error {
-	result, err := s.db.ExecContext(ctx, `
+	return s.mutateActiveProductInventory(ctx, productID, itemID, `
 		UPDATE market_inventory_items
 		SET status = 'sold', sold_at = NOW(), updated_at = NOW()
-		WHERE id = $1 AND product_id = $2 AND status = 'available'`, itemID, productID)
-	return s.inventoryMutationResult(ctx, result, err, productID, itemID)
+		WHERE id = $1 AND product_id = $2 AND status = 'available'`)
 }
 
 // RestoreManualInventory 将未关联订单的手工出货库存恢复为可售。
 func (s *Store) RestoreManualInventory(ctx context.Context, productID, itemID int64) error {
-	result, err := s.db.ExecContext(ctx, `
+	return s.mutateActiveProductInventory(ctx, productID, itemID, `
 		UPDATE market_inventory_items
 		SET status = 'available', sold_at = NULL, updated_at = NOW()
-		WHERE id = $1 AND product_id = $2 AND status = 'sold' AND order_id IS NULL`, itemID, productID)
-	return s.inventoryMutationResult(ctx, result, err, productID, itemID)
+		WHERE id = $1 AND product_id = $2 AND status = 'sold' AND order_id IS NULL`)
 }
 
-func (s *Store) inventoryMutationResult(ctx context.Context, result sql.Result, err error, productID, itemID int64) error {
+func (s *Store) mutateActiveProductInventory(ctx context.Context, productID, itemID int64, query string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var lockedID int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT id FROM market_products
+		WHERE id = $1 AND deleted_at IS NULL
+		FOR UPDATE`, productID).Scan(&lockedID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+
+	result, err := tx.ExecContext(ctx, query, itemID, productID)
 	if err != nil {
 		return err
 	}
@@ -253,10 +289,10 @@ func (s *Store) inventoryMutationResult(ctx context.Context, result sql.Result, 
 		return err
 	}
 	if affected > 0 {
-		return nil
+		return tx.Commit()
 	}
 	var exists bool
-	if err := s.db.QueryRowContext(ctx, `
+	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM market_inventory_items WHERE id = $1 AND product_id = $2
 		)`, itemID, productID).Scan(&exists); err != nil {

@@ -28,7 +28,7 @@ func (s *Store) ReserveOrder(ctx context.Context, orderNo, userSub, userEmail st
 	var unitPrice int64
 	var enabled bool
 	err = tx.QueryRowContext(ctx, `
-		SELECT name, price_units, enabled FROM market_products WHERE id = $1 FOR UPDATE`, productID,
+		SELECT name, price_units, enabled FROM market_products WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, productID,
 	).Scan(&productName, &unitPrice, &enabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Order{}, ErrNotFound

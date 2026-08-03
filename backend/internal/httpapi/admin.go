@@ -25,6 +25,10 @@ type productRequest struct {
 	SortOrder   int    `json:"sort_order"`
 }
 
+type productEnabledRequest struct {
+	Enabled *bool `json:"enabled" binding:"required"`
+}
+
 type inventoryRequest struct {
 	Items []string `json:"items" binding:"required,min=1,max=1000"`
 }
@@ -84,12 +88,31 @@ func (s *Server) updateProduct(c *gin.Context) {
 	c.JSON(http.StatusOK, item)
 }
 
-func (s *Server) disableProduct(c *gin.Context) {
+func (s *Server) setProductEnabled(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
 		return
 	}
-	if err := s.store.DisableProduct(c.Request.Context(), id); err != nil {
+	var req productEnabledRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeError(c, http.StatusBadRequest, "invalid_request", "商品上架状态不正确")
+		return
+	}
+	item, err := s.store.SetProductEnabled(c.Request.Context(), id, *req.Enabled)
+	if err != nil {
+		mapError(c, err)
+		return
+	}
+	item.Price = money.Format(item.PriceUnits)
+	c.JSON(http.StatusOK, item)
+}
+
+func (s *Server) deleteProduct(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	if err := s.store.DeleteProduct(c.Request.Context(), id); err != nil {
 		mapError(c, err)
 		return
 	}
