@@ -102,6 +102,8 @@ func (s *Server) registerRoutes() {
 		admin.POST("/products/:id/inventory/:item_id/write-off", s.writeOffInventory)
 		admin.POST("/products/:id/inventory/:item_id/restore", s.restoreInventory)
 		admin.GET("/orders", s.listAdminOrders)
+		admin.GET("/orders/:id/delivery", s.getAdminDelivery)
+		admin.POST("/orders/:id/refund", s.refundAdminOrder)
 	}
 }
 

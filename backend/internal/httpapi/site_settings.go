@@ -31,6 +31,7 @@ type siteSettingsRequest struct {
 	SiteName        string   `json:"site_name"`
 	SiteSubtitle    string   `json:"site_subtitle"`
 	SiteLogo        string   `json:"site_logo"`
+	CorePortalLabel string   `json:"core_portal_label"`
 	RechargeNotices []string `json:"recharge_notices"`
 }
 
@@ -40,8 +41,25 @@ func (s *Server) getSiteSettings(c *gin.Context) {
 		mapError(c, err)
 		return
 	}
+	s.writeSiteSettings(c, item)
+}
+
+// writeSiteSettings 输出站点配置，并附带只读的 Core 门户地址（来自配置，非数据库字段）。
+func (s *Server) writeSiteSettings(c *gin.Context, item store.SiteSettings) {
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, item)
+	notices := item.RechargeNotices
+	if notices == nil {
+		notices = []string{}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"site_name":         item.SiteName,
+		"site_subtitle":     item.SiteSubtitle,
+		"site_logo":         item.SiteLogo,
+		"core_portal_label": item.CorePortalLabel,
+		"recharge_notices":  notices,
+		"updated_at":        item.UpdatedAt,
+		"core_portal_url":   strings.TrimRight(s.cfg.CoreAuthorizeURL, "/"),
+	})
 }
 
 func (s *Server) updateSiteSettings(c *gin.Context) {
@@ -69,7 +87,7 @@ func (s *Server) updateSiteSettings(c *gin.Context) {
 		mapError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, updated)
+	s.writeSiteSettings(c, updated)
 }
 
 func normalizeSiteSettings(req siteSettingsRequest) (store.SiteSettings, error) {
@@ -77,12 +95,15 @@ func normalizeSiteSettings(req siteSettingsRequest) (store.SiteSettings, error) 
 		SiteName:        strings.TrimSpace(req.SiteName),
 		SiteSubtitle:    strings.TrimSpace(req.SiteSubtitle),
 		SiteLogo:        strings.TrimSpace(req.SiteLogo),
+		CorePortalLabel: strings.TrimSpace(req.CorePortalLabel),
 		RechargeNotices: make([]string, 0, len(req.RechargeNotices)),
 	}
 	if item.SiteName == "" {
 		return store.SiteSettings{}, errEmptySiteName
 	}
-	if utf8.RuneCountInString(item.SiteName) > 80 || utf8.RuneCountInString(item.SiteSubtitle) > 80 {
+	if utf8.RuneCountInString(item.SiteName) > 80 ||
+		utf8.RuneCountInString(item.SiteSubtitle) > 80 ||
+		utf8.RuneCountInString(item.CorePortalLabel) > 80 {
 		return store.SiteSettings{}, errSiteSettingLength
 	}
 	if err := validateSiteLogo(item.SiteLogo); err != nil {

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -61,6 +62,9 @@ func (s *Server) createProduct(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !s.ensureSelectableCategory(c, m.CategoryID, 0) {
+		return
+	}
 	item, err := s.store.CreateProduct(c.Request.Context(), m)
 	if err != nil {
 		mapError(c, err)
@@ -79,6 +83,9 @@ func (s *Server) updateProduct(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !s.ensureSelectableCategory(c, m.CategoryID, id) {
+		return
+	}
 	item, err := s.store.UpdateProduct(c.Request.Context(), id, m)
 	if err != nil {
 		mapError(c, err)
@@ -86,6 +93,33 @@ func (s *Server) updateProduct(c *gin.Context) {
 	}
 	item.Price = money.Format(item.PriceUnits)
 	c.JSON(http.StatusOK, item)
+}
+
+// ensureSelectableCategory 禁止把商品挂到已停用分类；编辑时允许保留原已停用分类不变。
+func (s *Server) ensureSelectableCategory(c *gin.Context, categoryID *int64, productID int64) bool {
+	if categoryID == nil {
+		return true
+	}
+	category, err := s.store.GetCategory(c.Request.Context(), *categoryID)
+	if err != nil {
+		mapError(c, err)
+		return false
+	}
+	if category.Enabled {
+		return true
+	}
+	if productID > 0 {
+		existing, err := s.store.GetProduct(c.Request.Context(), productID)
+		if err != nil {
+			mapError(c, err)
+			return false
+		}
+		if existing.CategoryID != nil && *existing.CategoryID == *categoryID {
+			return true
+		}
+	}
+	writeError(c, http.StatusBadRequest, "category_disabled", "不能选择已停用的分类")
+	return false
 }
 
 func (s *Server) setProductEnabled(c *gin.Context) {
@@ -287,7 +321,8 @@ func (s *Server) listAdminOrders(c *gin.Context) {
 	if !ok {
 		return
 	}
-	items, total, err := s.store.ListOrdersPage(c.Request.Context(), "", limit, offset)
+	keyword := strings.TrimSpace(c.Query("q"))
+	items, total, err := s.store.ListOrdersPage(c.Request.Context(), "", limit, offset, keyword)
 	if err != nil {
 		mapError(c, err)
 		return
@@ -325,13 +360,13 @@ func bindProduct(c *gin.Context, creating bool) (store.ProductMutation, bool) {
 		writeError(c, http.StatusBadRequest, "invalid_price", "价格必须大于 0，最多 8 位小数")
 		return store.ProductMutation{}, false
 	}
+	// 标识选填：优先手填，否则由名称生成；中文名无法转写时回落为时间戳标识。
 	slug := store.NormalizeSlug(req.Slug)
 	if slug == "" {
 		slug = store.NormalizeSlug(req.Name)
 	}
 	if slug == "" {
-		writeError(c, http.StatusBadRequest, "invalid_slug", "请填写英文商品标识")
-		return store.ProductMutation{}, false
+		slug = fmt.Sprintf("product-%d", time.Now().UnixNano()%1_000_000_000_000)
 	}
 	imageURL, err := normalizeImageURL(req.ImageURL)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/lib/pq"
@@ -212,13 +213,28 @@ func (s *Store) CancelReservation(ctx context.Context, orderID int64, reason str
 	return tx.Commit()
 }
 
-// MarkRefunded 标记补偿退款完成并释放预占库存。
+// MarkRefunded 标记退款完成。
+// - 仍为 reserved 的库存会释放回可售（发货失败补偿场景）
+// - 已 sold 的交付库存保持绑定，便于用户/管理员继续查看历史卡密
 func (s *Store) MarkRefunded(ctx context.Context, orderID int64, debitID, refundID, reason string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	var status string
+	if err := tx.QueryRowContext(ctx, `SELECT status FROM market_orders WHERE id = $1 FOR UPDATE`, orderID).Scan(&status); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if status == "refunded" {
+		return tx.Commit()
+	}
+	if status != "delivered" && status != "paid" && status != "reserved" {
+		return ErrInvalidState
+	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE market_inventory_items
 		SET status = 'available', order_id = NULL, reserved_until = NULL, updated_at = NOW()
@@ -227,8 +243,8 @@ func (s *Store) MarkRefunded(ctx context.Context, orderID int64, debitID, refund
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE market_orders
-		SET status = 'refunded', core_debit_id = $2, core_refund_id = $3,
-		    failure_reason = $4, refunded_at = NOW(), updated_at = NOW()
+		SET status = 'refunded', core_debit_id = COALESCE(NULLIF($2, ''), core_debit_id),
+		    core_refund_id = $3, failure_reason = $4, refunded_at = NOW(), updated_at = NOW()
 		WHERE id = $1`, orderID, debitID, refundID, truncate(reason, 500)); err != nil {
 		return err
 	}
@@ -260,51 +276,38 @@ func (s *Store) GetUserOrder(ctx context.Context, userSub string, id int64) (Ord
 
 // ListOrders 查询用户最近的有效订单，不返回未发生资金变动的已取消记录。
 func (s *Store) ListOrders(ctx context.Context, userSub string, limit int) ([]Order, error) {
-	if limit < 1 || limit > 200 {
-		limit = 50
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT `+orderColumns+` FROM market_orders
-		WHERE user_sub = $1 AND status <> 'cancelled'
-		ORDER BY id DESC LIMIT $2`, userSub, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := make([]Order, 0)
-	for rows.Next() {
-		var item Order
-		if err := rows.Scan(orderScanDest(&item)...); err != nil {
-			return nil, err
-		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
+	items, _, err := s.ListMyOrdersPage(ctx, userSub, limit, 0, "")
+	return items, err
 }
 
-// ListOrdersPage 分页查询订单，并返回符合条件的订单总数。
-func (s *Store) ListOrdersPage(ctx context.Context, userSub string, limit, offset int) ([]Order, int, error) {
+// ListMyOrdersPage 分页查询用户有效订单，不返回未发生资金变动的已取消记录。
+// keyword 匹配订单号、商品名、状态或订单 ID。
+func (s *Store) ListMyOrdersPage(ctx context.Context, userSub string, limit, offset int, keyword string) ([]Order, int, error) {
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
 	if offset < 0 {
 		offset = 0
 	}
-	query := `SELECT ` + orderColumns + ` FROM market_orders`
-	args := []any{}
-	countQuery := `SELECT COUNT(*) FROM market_orders`
-	if userSub != "" {
-		query += ` WHERE user_sub = $1`
-		countQuery += ` WHERE user_sub = $1`
-		args = append(args, userSub)
+	keyword = strings.TrimSpace(keyword)
+	where := `user_sub = $1 AND status <> 'cancelled'`
+	args := []any{userSub}
+	if keyword != "" {
+		args = append(args, "%"+keyword+"%")
+		n := len(args)
+		where += fmt.Sprintf(` AND (
+			order_no ILIKE $%d OR product_name ILIKE $%d OR status ILIKE $%d OR CAST(id AS TEXT) ILIKE $%d
+		)`, n, n, n, n)
 	}
 	var total int
-	if err := s.db.QueryRowContext(ctx, countQuery, args...).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM market_orders WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	query += ` ORDER BY id DESC LIMIT $` + fmt.Sprint(len(args)+1) + ` OFFSET $` + fmt.Sprint(len(args)+2)
 	args = append(args, limit, offset)
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+orderColumns+` FROM market_orders
+		WHERE `+where+`
+		ORDER BY id DESC LIMIT $`+fmt.Sprint(len(args)-1)+` OFFSET $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -320,7 +323,58 @@ func (s *Store) ListOrdersPage(ctx context.Context, userSub string, limit, offse
 	return items, total, rows.Err()
 }
 
-// DeliveryCiphertexts 返回已交付订单的库存密文。
+// ListOrdersPage 分页查询订单，并返回符合条件的订单总数。
+// keyword 匹配订单号、商品名、用户邮箱、状态或订单 ID。
+func (s *Store) ListOrdersPage(ctx context.Context, userSub string, limit, offset int, keyword string) ([]Order, int, error) {
+	if limit < 1 || limit > 200 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	keyword = strings.TrimSpace(keyword)
+	whereParts := make([]string, 0, 3)
+	args := []any{}
+	if userSub != "" {
+		args = append(args, userSub)
+		whereParts = append(whereParts, fmt.Sprintf(`user_sub = $%d`, len(args)))
+	}
+	if keyword != "" {
+		args = append(args, "%"+keyword+"%")
+		n := len(args)
+		whereParts = append(whereParts, fmt.Sprintf(`(
+			order_no ILIKE $%d OR product_name ILIKE $%d OR user_email ILIKE $%d OR status ILIKE $%d OR CAST(id AS TEXT) ILIKE $%d
+		)`, n, n, n, n, n))
+	}
+	where := ""
+	if len(whereParts) > 0 {
+		where = ` WHERE ` + strings.Join(whereParts, ` AND `)
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM market_orders`+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	args = append(args, limit, offset)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT `+orderColumns+` FROM market_orders`+where+`
+		ORDER BY id DESC LIMIT $`+fmt.Sprint(len(args)-1)+` OFFSET $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	items := make([]Order, 0)
+	for rows.Next() {
+		var item Order
+		if err := rows.Scan(orderScanDest(&item)...); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, item)
+	}
+	return items, total, rows.Err()
+}
+
+// DeliveryCiphertexts 返回订单关联的已售出库存密文。
+// 已交付后即便退款，只要库存仍绑定该订单且为 sold，即可查看历史交付内容。
 func (s *Store) DeliveryCiphertexts(ctx context.Context, orderID int64) ([]struct {
 	ID      int64
 	Payload string
@@ -328,8 +382,7 @@ func (s *Store) DeliveryCiphertexts(ctx context.Context, orderID int64) ([]struc
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT i.id, i.payload_enc
 		FROM market_inventory_items i
-		JOIN market_orders o ON o.id = i.order_id
-		WHERE i.order_id = $1 AND i.status = 'sold' AND o.status = 'delivered'
+		WHERE i.order_id = $1 AND i.status = 'sold'
 		ORDER BY i.id`, orderID)
 	if err != nil {
 		return nil, err

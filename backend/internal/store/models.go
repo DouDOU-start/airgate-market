@@ -7,6 +7,7 @@ type SiteSettings struct {
 	SiteName        string    `json:"site_name"`
 	SiteSubtitle    string    `json:"site_subtitle"`
 	SiteLogo        string    `json:"site_logo"`
+	CorePortalLabel string    `json:"core_portal_label"`
 	RechargeNotices []string  `json:"recharge_notices"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }

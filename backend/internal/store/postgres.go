@@ -38,6 +38,9 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 // Close 关闭数据库连接池。
 func (s *Store) Close() error { return s.db.Close() }
 
+// DB 返回底层 *sql.DB，供运维/种子脚本使用。
+func (s *Store) DB() *sql.DB { return s.db }
+
 // Migrate 顺序执行内嵌的幂等 SQL migration。
 func (s *Store) Migrate(ctx context.Context) error {
 	entries, err := migrationFS.ReadDir("migrations")

@@ -1,4 +1,4 @@
-.PHONY: help install dev dev-backend dev-frontend build build-web test lint ci docker-build
+.PHONY: help install dev dev-backend dev-frontend build build-web test lint ci docker-build sync-theme
 
 # 子 make 均在本目录运行，关闭 Entering/Leaving directory 提示。
 MAKEFLAGS += --no-print-directory
@@ -12,7 +12,8 @@ help:
 		'make build         构建内嵌前端的单二进制' \
 		'make test          运行后端测试' \
 		'make lint          运行格式与前端类型检查' \
-		'make ci            提交前完整检查'
+		'make ci            提交前完整检查' \
+		'make sync-theme    从 airgate-core 同步 theme-vars.css'
 
 install:
 	cd backend && go mod download
@@ -67,3 +68,14 @@ ci: lint test build
 
 docker-build:
 	docker build -f deploy/Dockerfile -t airgate-market:local .
+
+# 与 ../airgate-core 共享同一套克莱因蓝主题变量。
+sync-theme:
+	@src="../airgate-core/web/src/styles/theme-vars.css"; \
+	dst="web/src/theme-vars.css"; \
+	if [ ! -f "$$src" ]; then \
+		echo "找不到 Core 主题文件: $$src"; \
+		exit 1; \
+	fi; \
+	cp "$$src" "$$dst"; \
+	echo "synced $$src -> $$dst"

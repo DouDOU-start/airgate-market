@@ -59,7 +59,11 @@ export interface SiteSettings {
   site_name: string;
   site_subtitle: string;
   site_logo: string;
+  /** 侧栏跳转 Core 的入口文案，空则使用默认「AI 中转站」 */
+  core_portal_label?: string;
   recharge_notices: string[];
+  /** Core 门户地址（只读，来自服务端配置 authorize_url） */
+  core_portal_url?: string;
   updated_at?: string;
 }
 
@@ -104,6 +108,13 @@ export interface Order {
   delivered_at?: string;
 }
 
+export interface OrderPage {
+  items: Order[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface AdminOrderPage {
   items: Order[];
   total: number;
@@ -112,7 +123,8 @@ export interface AdminOrderPage {
 }
 
 export interface Delivery {
-  order_no: string;
+  order: Order;
+  order_no?: string;
   items: Array<{ id: number; payload: string }>;
 }
 

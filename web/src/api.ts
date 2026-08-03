@@ -1,4 +1,4 @@
-import type { AdminInventoryPage, AdminOrderPage, BalanceLogPage, Category, Delivery, InventoryFilter, Order, PaymentMethods, PaymentOrder, PaymentOrderPage, Product, SiteSettings, User } from './types';
+import type { AdminInventoryPage, AdminOrderPage, BalanceLogPage, Category, Delivery, InventoryFilter, Order, OrderPage, PaymentMethods, PaymentOrder, PaymentOrderPage, Product, SiteSettings, User } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -58,13 +58,18 @@ export const api = {
     const query = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
     return request<PaymentOrderPage>(`/api/v1/payment/orders?${query}`);
   },
-  orders: () => request<Order[]>('/api/v1/orders'),
+  orders: (limit = 20, offset = 0, q = '') => {
+    const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (q.trim()) query.set('q', q.trim());
+    return request<OrderPage>(`/api/v1/orders?${query}`);
+  },
   createOrder: (productId: number, quantity: number) =>
     request<Order>('/api/v1/orders', {
       method: 'POST',
       body: JSON.stringify({ product_id: productId, quantity }),
     }),
   delivery: (orderId: number) => request<Delivery>(`/api/v1/orders/${orderId}/delivery`),
+  adminDelivery: (orderId: number) => request<Delivery>(`/api/v1/admin/orders/${orderId}/delivery`),
   adminProducts: () => request<Product[]>('/api/v1/admin/products'),
   adminCategories: () => request<Category[]>('/api/v1/admin/categories'),
   createCategory: (data: CategoryForm) =>
@@ -117,10 +122,16 @@ export const api = {
     request<void>(`/api/v1/admin/products/${productId}/inventory/${itemId}/write-off`, { method: 'POST' }),
   restoreInventory: (productId: number, itemId: number) =>
     request<void>(`/api/v1/admin/products/${productId}/inventory/${itemId}/restore`, { method: 'POST' }),
-  adminOrders: (limit: number, offset: number) => {
+  adminOrders: (limit: number, offset: number, q = '') => {
     const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (q.trim()) query.set('q', q.trim());
     return request<AdminOrderPage>(`/api/v1/admin/orders?${query}`);
   },
+  refundOrder: (orderId: number, reason = '') =>
+    request<Order>(`/api/v1/admin/orders/${orderId}/refund`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
   updateSiteSettings: (data: SiteSettings) =>
     request<SiteSettings>('/api/v1/admin/site-settings', { method: 'PUT', body: JSON.stringify(data) }),
 };

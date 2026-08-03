@@ -13,13 +13,20 @@ func TestNormalizeSiteSettings(t *testing.T) {
 		SiteName:        " AirGate 商城 ",
 		SiteSubtitle:    " MARKET ",
 		SiteLogo:        validLogo,
+		CorePortalLabel: " AI 中转站 ",
 		RechargeNotices: []string{" 请及时完成支付。 ", "", "请及时完成支付。", "支付成功后自动到账。"},
 	})
 	if err != nil {
 		t.Fatalf("normalizeSiteSettings() error = %v", err)
 	}
-	if item.SiteName != "AirGate 商城" || item.SiteSubtitle != "MARKET" {
+	if item.SiteName != "AirGate 商城" || item.SiteSubtitle != "MARKET" || item.CorePortalLabel != "AI 中转站" {
 		t.Fatalf("配置未正确清理空白: %+v", item)
+	}
+	if _, err := normalizeSiteSettings(siteSettingsRequest{
+		SiteName:        "商城",
+		CorePortalLabel: strings.Repeat("长", 81),
+	}); !errors.Is(err, errSiteSettingLength) {
+		t.Fatalf("入口文案过长应拒绝, error = %v", err)
 	}
 	if len(item.RechargeNotices) != 2 || item.RechargeNotices[0] != "请及时完成支付。" || item.RechargeNotices[1] != "支付成功后自动到账。" {
 		t.Fatalf("充值须知未正确清理: %+v", item.RechargeNotices)
